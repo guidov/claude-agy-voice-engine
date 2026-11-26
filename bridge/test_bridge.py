@@ -13,15 +13,14 @@ async def test_bridge():
         r_8880 = await client.get("http://127.0.0.1:8880/health")
         print(f"Port 8880 /health: status={r_8880.status_code}, response={r_8880.json()}")
 
-        # 2. Test TTS on port 8880 (Kokoro)
+        # 2. Test TTS on port 8880 (BlueTTS)
         print("\n[2] Testing TTS (speech synthesis) on port 8880:")
         t0 = time.perf_counter()
         r_tts = await client.post(
             "http://127.0.0.1:8880/v1/audio/speech",
             json={
-                "model": "tts-1",
                 "input": "Claude STT and TTS engine is now running locally on CPU and Intel Arc GPU.",
-                "voice": "af_sky",
+                "voice": "noa",
                 "response_format": "pcm"
             }
         )
@@ -33,9 +32,8 @@ async def test_bridge():
         r_tts_wav = await client.post(
             "http://127.0.0.1:8880/v1/audio/speech",
             json={
-                "model": "tts-1",
                 "input": "Testing WAV output.",
-                "voice": "af_sky",
+                "voice": "noa",
                 "response_format": "wav"
             }
         )

@@ -1,12 +1,12 @@
 [Unit]
-Description=Claude STT/TTS Voice Bridge (Whisper XPU + Kokoro TTS)
-After=network.target whisper-server.service
-Wants=whisper-server.service
+Description=Claude STT/TTS Voice Bridge (Whisper XPU + BlueTTS)
+After=network.target whisper-server.service bluetts.service
+Wants=whisper-server.service bluetts.service
 
 [Service]
 Type=simple
-WorkingDirectory=/home/guido/claude_STT_TTS
-ExecStart=/scratch/guido/miniconda3/envs/vllm-xpu/bin/python /home/guido/claude_STT_TTS/server.py
+WorkingDirectory=/home/guido/claude-agy-voice-engine
+ExecStart=/scratch/guido/miniconda3/envs/vllm-xpu/bin/python /home/guido/claude-agy-voice-engine/bridge/server.py
 Restart=always
 RestartSec=3
 

@@ -2,7 +2,7 @@
 name: voicemode
 description: >-
   Enables hands-free two-way voice conversations and speech-to-text / text-to-speech
-  workflows in Antigravity (AGY) using local Whisper STT (Intel Arc B580 GPU) and Kokoro TTS.
+  workflows in Antigravity (AGY) using local Whisper STT (Intel Arc B580 GPU) and BlueTTS.
   Use when the user asks to talk, speak, converse, have a voice chat, listen, transcribe audio,
   or manage voice settings.
 ---
@@ -11,12 +11,12 @@ description: >-
 
 Enables hands-free voice interaction in Antigravity using local hardware:
 - **STT**: Whisper `large-v3-turbo` running on Intel Arc B580 GPU via Vulkan (`127.0.0.1:2022`).
-- **TTS**: Kokoro ONNX running locally with 54 voices (`127.0.0.1:8880`).
+- **TTS**: BlueTTS (BlueV3, 15 voices) running locally on CPU (`127.0.0.1:8885`, served through the bridge on `127.0.0.1:8880`).
 
 ## Key Features
 
 ### 1. Spoken Final Summary on Task Completion
-At the end of a coding task or code-building exercise, the `Stop` hook automatically extracts the final outcome summary from the turn transcript, synthesizes it through local Kokoro TTS, and speaks it aloud.
+At the end of a coding task or code-building exercise, the `Stop` hook automatically extracts the final outcome summary from the turn transcript, synthesizes it through local BlueTTS, and speaks it aloud.
 - Intermediate tool runs remain completely silent.
 - No redundant beeps during execution; only the natural spoken summary is read when work finishes.
 
@@ -31,21 +31,21 @@ If the assistant speaks for too long or the user wants to interject:
 1. **`converse`**:
    - Initiates or continues a real-time hands-free voice dialogue with the user.
    - Captures microphone input, transcribes it through the local Intel Arc GPU Whisper server.
-   - Synthesizes spoken replies through Kokoro TTS.
+   - Synthesizes spoken replies through BlueTTS.
    - Set `wait_for_response=false` to speak an utterance without waiting for user input.
 
 2. **`pause_conversation`**:
    - Temporarily pause an ongoing voice conversation.
 
 3. **`service`**:
-   - Inspect or manage the local voice services (`whisper`, `kokoro`).
+   - Inspect or manage the local voice services (`whisper`, `bluetts`).
    - Actions: `status`, `health`, `restart`, `logs`.
 
 ## Architecture & Endpoints
 
 - **Whisper Server (Intel Arc GPU)**: `whisper-server.service` on port `8910`.
-- **Kokoro & Whisper Bridge**: `claude-voice-bridge.service` on ports `2022` (STT) and `8880` (TTS).
-- **Default Voice**: `af_sky` (configurable in `~/.voicemode/voicemode.env`).
+- **BlueTTS & Whisper Bridge**: `claude-voice-bridge.service` on ports `2022` (STT) and `8880` (TTS).
+- **Default Voice**: `noa` (configurable in `~/.voicemode/voicemode.env`).
 - **Control Socket**: `~/.voicemode/control.sock`.
 - **Dictation Daemon**: `dictate.service` (`KEY_RIGHTCTRL`).
 
@@ -56,7 +56,7 @@ If the assistant speaks for too long or the user wants to interject:
 uvx voice-mode status
 
 # Toggle spoken summary TTS vs quiet chime mode
-voicemode-summary on       # spoken summary via Kokoro TTS
+voicemode-summary on       # spoken summary via BlueTTS
 voicemode-summary off      # quiet mode: single completion chime only
 voicemode-summary toggle   # switch between spoken TTS and chime
 voicemode-summary status   # check current summary mode

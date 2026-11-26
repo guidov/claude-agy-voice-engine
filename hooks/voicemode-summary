@@ -6,7 +6,7 @@ SENTINEL="$HOME/.voicemode/summary-disabled"
 case "${1:-status}" in
   on|enable)
     rm -f "$SENTINEL"
-    echo "Spoken summary TTS is now ENABLED (Kokoro reads final summaries aloud)."
+    echo "Spoken summary TTS is now ENABLED (BlueTTS reads final summaries aloud)."
     ;;
   off|disable)
     touch "$SENTINEL"
@@ -15,7 +15,7 @@ case "${1:-status}" in
   toggle)
     if [ -f "$SENTINEL" ]; then
       rm -f "$SENTINEL"
-      echo "Spoken summary TTS is now ENABLED (Kokoro reads final summaries aloud)."
+      echo "Spoken summary TTS is now ENABLED (BlueTTS reads final summaries aloud)."
     else
       touch "$SENTINEL"
       echo "Spoken summary TTS is now DISABLED (Quiet mode: single completion chime only)."
@@ -25,7 +25,7 @@ case "${1:-status}" in
     if [ -f "$SENTINEL" ]; then
       echo "Summary mode: QUIET CHIME (Spoken TTS disabled via ~/.voicemode/summary-disabled)"
     else
-      echo "Summary mode: SPOKEN TTS (Kokoro reads final summaries aloud)"
+      echo "Summary mode: SPOKEN TTS (BlueTTS reads final summaries aloud)"
     fi
     ;;
   *)

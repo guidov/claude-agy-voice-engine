@@ -4,7 +4,7 @@
 
 Powered by:
 - **Speech-to-Text (STT)**: `whisper.cpp` running `large-v3-turbo` with sub-0.5s latency (accelerated via Vulkan on an Intel Arc B580 GPU / XPU, or any GPU/CPU).
-- **Text-to-Speech (TTS)**: `kokoro-onnx` (54 natural voices) with sub-second time-to-first-audio (TTFA ~0.4s).
+- **Text-to-Speech (TTS)**: [BlueTTS](https://github.com/maxmelichov/BlueTTS) (BlueV3 ONNX, 15 voices) on CPU, streamed sentence by sentence through the bridge.
 - **Push-to-Talk & Interruption**: Global keyboard listener (`KEY_RIGHTCTRL` / `evdev`) delivering instant dictation injection and sub-50ms TTS interruption.
 - **Agent Lifecycle Hooks**: Silences intermediate tool runs and reads a clean spoken summary aloud when tasks finish.
 - **In-Session Mode Switching**: Switch between **Conversation Mode** (`/talk`) and **Coding Mode** (`/code`) in the same terminal with 100% shared context.
@@ -23,7 +23,7 @@ flowchart TD
 
     subgraph Hardware["Local Inference Hardware"]
         WHISPER["whisper.cpp (large-v3-turbo)<br/>Vulkan / GPU (:8910)"]
-        KOKORO["Kokoro-ONNX (54 voices)<br/>CPU / ONNX Runtime"]
+        BLUETTS["BlueTTS (BlueV3, 15 voices)<br/>CPU / ONNX Runtime (:8885)"]
     end
 
     subgraph Bridge["Unified Dual-Port Bridge (:2022 / :8880)"]
@@ -51,8 +51,8 @@ flowchart TD
 
     CLAUDE -->|"Stop Hook"| TTS_API
     AGY -->|"Stop Hook"| TTS_API
-    TTS_API --> KOKORO
-    KOKORO --> PW
+    TTS_API --> BLUETTS
+    BLUETTS --> PW
     PW --> SPK
 
     VM_MCP --> STT_API
@@ -67,14 +67,14 @@ flowchart TD
 ### 1. Unified Dual-Port Voice Bridge (`server.py`)
 Provides OpenAI-compatible endpoints on both standard VoiceMode ports:
 - **Port 2022**: Whisper STT endpoint (`/v1/audio/transcriptions`), bridging requests to the resident `whisper.cpp` server.
-- **Port 8880**: Kokoro TTS endpoint (`/v1/audio/speech`), delivering low-latency audio generation.
+- **Port 8880**: TTS endpoint (`/v1/audio/speech`), forwarding to the BlueTTS server on `:8885` (`bluetts.service`).
 - Both ports handle health checks (`/health`) and failover.
 
 ### 2. Spoken Task Completion Summaries
 During complex code building, refactoring, and test runs:
 - Intermediate tool use (`Bash`, `read_file`, `edit_file`) remains **completely silent** (no annoying repetitive tool beeps).
 - When the execution loop finishes, the `Stop` lifecycle hook triggers `voicemode-speak-summary.py`.
-- It automatically parses the session transcript (Claude JSONL or AGY JSONL), strips code blocks and Markdown markup into speakable text, and reads the outcome aloud via Kokoro TTS.
+- It automatically parses the session transcript (Claude JSONL or AGY JSONL), strips code blocks and Markdown markup into speakable text, and reads the outcome aloud via BlueTTS.
 
 ### 3. Master Engine Switch (`voice-engine`)
 Control all voice services, push-to-talk, summaries, and agent integrations with unified or client-specific switches:
@@ -123,7 +123,7 @@ voice-engine dictate on         # Start Right-Ctrl dictate daemon
 voice-engine dictate off        # Stop Right-Ctrl dictate daemon
 
 # Audio Playback Self-Test
-voice-engine test [phrase]      # Test Kokoro TTS & PipeWire audio playback immediately
+voice-engine test [phrase]      # Test BlueTTS & PipeWire audio playback immediately
 voice-engine claude test        # Test Claude voice engine audio playback
 voice-engine agy test           # Test Antigravity voice engine audio playback
 ```
@@ -142,7 +142,7 @@ voice-engine agy test           # Test Antigravity voice engine audio playback
 | **Antigravity** | `voice-engine agy toggle` | `voice-engine-agy toggle` | Toggles Antigravity voice integration ON / OFF |
 | **Antigravity** | `voice-engine agy status` | `voice-engine-agy status` | Shows Antigravity MCP and skills status |
 | **Antigravity** | `voice-engine agy test` | `voice-engine-agy test` | Speaks a test phrase to verify Antigravity voice engine |
-| **Antigravity** | `voice-engine agy summary on` / `off` | `voice-engine-agy summary on` / `off` | Enables / disables Kokoro reading AGY task summaries |
+| **Antigravity** | `voice-engine agy summary on` / `off` | `voice-engine-agy summary on` / `off` | Enables / disables BlueTTS reading AGY task summaries |
 | **Antigravity** | `voice-engine agy uninstall` | `voice-engine-agy uninstall` | Cleanly removes MCP server, skills, and hooks from AGY |
 | **Claude Code** | `voice-engine claude on` / `off` | `voice-engine-claude on` / `off` | Enables / disables `/localvoice`, `/talk`, `/code` commands in Claude |
 | **Claude Code** | `voice-engine claude toggle` | `voice-engine-claude toggle` | Toggles Claude Code voice integration ON / OFF |
@@ -152,10 +152,10 @@ voice-engine agy test           # Test Antigravity voice engine audio playback
 | **Claude Code** | `voice-engine claude hooks-off` | `voice-engine-claude hooks-off` | Strips Stop hook to keep native `/voice` completely isolated |
 
 ### 4. Running Cleanly Without Interfering with `/voice`
-Claude Code comes with a built-in `/voice` feature. To prevent the local Whisper/Kokoro engine from talking over or interfering with `/voice`:
+Claude Code comes with a built-in `/voice` feature. To prevent the local Whisper/BlueTTS engine from talking over or interfering with `/voice`:
 - **Native Claude Voice**: Use `/voice` (runs Claude's native cloud voice cleanly, without any hooks or local TTS collisions).
-- **Custom Local Engine**: Use `/localvoice` or `/talk` (activates the local Intel Arc Whisper STT and Kokoro TTS engine on demand).
-- **Turn Summaries**: Kept **OFF** by default so Kokoro never speaks unsolicited audio when a turn finishes.
+- **Custom Local Engine**: Use `/localvoice` or `/talk` (activates the local Intel Arc Whisper STT and BlueTTS engine on demand).
+- **Turn Summaries**: Kept **OFF** by default so BlueTTS never speaks unsolicited audio when a turn finishes.
 
 ### 5. Deterministic Barge-in & Interruption
 Stop long-winded speech immediately through multiple interfaces:
@@ -165,7 +165,7 @@ Stop long-winded speech immediately through multiple interfaces:
 
 ### 6. In-Session Mode Switching with 100% Shared Context
 No need to run separate terminals for chat and coding:
-- **Conversation Mode (`talk` / `/talk`)**: Enters an interactive, hands-free verbal loop. Whisper listens, Kokoro answers, and the mic remains open for your reply.
+- **Conversation Mode (`talk` / `/talk`)**: Enters an interactive, hands-free verbal loop. Whisper listens, BlueTTS answers, and the mic remains open for your reply.
 - **Coding Mode (`code` / `/code`)**: Ends the voice loop and immediately begins hands-on coding using the **exact conversation context** from your discussion.
 
 ---
@@ -231,7 +231,7 @@ The installer will:
 
 ## ⚙️ Hardware & Environment Setup
 
-This configuration was built and tested on **Ubuntu Linux (x86_64)** with an **Intel Arc B580 GPU (XPU)** using Vulkan for Whisper and ONNX Runtime for Kokoro. It can be easily adapted to any GPU or CPU setup.
+This configuration was built and tested on **Ubuntu Linux (x86_64)** with an **Intel Arc B580 GPU (XPU)** using Vulkan for Whisper and ONNX Runtime (CPU) for BlueTTS. It can be easily adapted to any GPU or CPU setup.
 
 ### 1. Whisper Backend (`whisper.cpp`)
 - Build `whisper-server` with your preferred backend:
@@ -243,21 +243,23 @@ This configuration was built and tested on **Ubuntu Linux (x86_64)** with an **I
   wget -P /path/to/models/ https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-large-v3-turbo-q8_0.bin
   ```
 
-### 2. Kokoro TTS Backend
-Install `kokoro-onnx` and download model weights:
+### 2. BlueTTS Backend
+Clone BlueTTS, download the BlueV3 ONNX bundle, and run its OpenAI-compatible server on CPU as the `bluetts.service` user unit (port 8885):
 ```bash
-pip install kokoro-onnx soundfile fastapi uvicorn httpx
-wget -P /path/to/models/ https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx
-wget -P /path/to/models/ https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin
+cd ~/BlueTTS && uv sync --extra server
+hf download notmax123/BlueV3-onnx --include "onnx/*" --include "voices/*" --include "frontend/*" --local-dir bluev3_onnx
+uv run python examples/openai_server.py --bundle bluev3_onnx --host 127.0.0.1 --port 8885 \
+    --providers CPUExecutionProvider --default-voice noa
 ```
+The bridge itself only needs `fastapi uvicorn httpx`.
 
 ### 3. Environment Variables (Customizing Paths)
-You can configure custom model locations in `server.py` via environment variables:
+You can point `server.py` at other backends via environment variables:
 ```bash
 export WHISPER_URL="http://127.0.0.1:8910/inference"
-export KOKORO_MODEL_PATH="/path/to/kokoro-v1.0.onnx"
-export KOKORO_VOICES_PATH="/path/to/voices-v1.0.bin"
+export BLUETTS_URL="http://127.0.0.1:8885"
 ```
+Voices are BlueTTS names (`noa`, `maya`, `emma`, `adam`, `daniel`, ...; list them with `curl 127.0.0.1:8880/v1/audio/voices`). Set the VoiceMode voice with `VOICEMODE_VOICES` in `~/.voicemode/voicemode.env`.
 
 ---
 
@@ -270,7 +272,7 @@ export KOKORO_VOICES_PATH="/path/to/voices-v1.0.bin"
 
 ### In Claude Code (`claude`):
 - Type **`/voice`** ➔ Native Claude Cloud Voice (unhindered, 0% interference).
-- Type **`/localvoice`** or **`/talk`** ➔ Enters continuous hands-free voice mode using local Whisper + Kokoro.
+- Type **`/localvoice`** or **`/talk`** ➔ Enters continuous hands-free voice mode using local Whisper + BlueTTS.
 - Type **`/code`** ➔ Switches back to coding mode.
 - Hold **Right-Ctrl** ➔ Dictate prompts directly at the cursor via `dictate.service`.
 

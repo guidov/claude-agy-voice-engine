@@ -11,5 +11,5 @@ description: >-
 When in coding mode:
 1. Review the decisions, requirements, and architecture discussed during the voice session.
 2. Execute file edits, code builds, tests, and bash commands silently.
-3. Upon task completion, the final summary is automatically read aloud via Kokoro TTS (with instant barge-in support).
+3. Upon task completion, the final summary is automatically read aloud via BlueTTS (with instant barge-in support).
 4. Whenever the user wants to brainstorm or discuss again, they can type `/talk` or say "talk to me".

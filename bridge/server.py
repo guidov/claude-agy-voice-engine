@@ -3,85 +3,34 @@ Claude STT/TTS Bridge for VoiceMode and Jeannie.
 
 Provides OpenAI-compatible endpoints:
   - STT: /v1/audio/transcriptions (forwards to whisper.cpp on Intel Arc GPU/XPU :8910)
-  - TTS: /v1/audio/speech (synthesizes using Kokoro-ONNX on CPU/XPU)
+  - TTS: /v1/audio/speech (forwards to the BlueTTS server on CPU :8885)
   - Health checks: /health, /v1/health
 
 Listens on:
   - Port 2022 (default VoiceMode Whisper STT port)
-  - Port 8880 (default VoiceMode Kokoro TTS port)
+  - Port 8880 (default VoiceMode TTS port)
 Both ports serve both STT and TTS for maximum compatibility.
 """
 
 import asyncio
-import io
 import logging
-import wave
+import os
 from typing import AsyncGenerator, Optional
 
 import httpx
-import kokoro_onnx
-import numpy as np
-import soundfile as sf
 import uvicorn
-from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse, Response, StreamingResponse
 from pydantic import BaseModel
-
-import os
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("claude-voice-bridge")
 
 WHISPER_URL = os.environ.get("WHISPER_URL", "http://127.0.0.1:8910/inference")
-KOKORO_MODEL_PATH = os.environ.get("KOKORO_MODEL_PATH", "/home/guido/jeannie/models/kokoro-v1.0.onnx")
-KOKORO_VOICES_PATH = os.environ.get("KOKORO_VOICES_PATH", "/home/guido/jeannie/models/voices-v1.0.bin")
-DEFAULT_TTS_SPEED = float(os.environ.get("KOKORO_TTS_SPEED", os.environ.get("VOICEMODE_TTS_SPEED", "1.2")))
-
-# Voice alias mapping for common OpenAI voice names
-OPENAI_VOICE_MAP = {
-    "alloy": "af_alloy",
-    "echo": "am_echo",
-    "fable": "bm_fable",
-    "onyx": "am_onyx",
-    "nova": "af_nova",
-    "shimmer": "af_bella",
-}
-
-# Prefix to language mapping for Kokoro
-LANG_MAP = {
-    "af": "en-us",
-    "am": "en-us",
-    "bf": "en-gb",
-    "bm": "en-gb",
-    "ef": "es",
-    "em": "es",
-    "ff": "fr-fr",
-    "hf": "hi",
-    "hm": "hi",
-    "if": "it",
-    "im": "it",
-    "jf": "ja",
-    "jm": "ja",
-    "pf": "pt-br",
-    "pm": "pt-br",
-    "zf": "zh",
-    "zm": "zh",
-}
-
-
-def get_lang_for_voice(voice: str) -> str:
-    prefix = voice[:2].lower()
-    return LANG_MAP.get(prefix, "en-us")
-
-
-# Initialize Kokoro
-logger.info(f"Loading Kokoro model from {KOKORO_MODEL_PATH}...")
-kokoro = kokoro_onnx.Kokoro(KOKORO_MODEL_PATH, KOKORO_VOICES_PATH)
-AVAILABLE_VOICES = set(kokoro.get_voices())
-logger.info(f"Kokoro loaded with {len(AVAILABLE_VOICES)} voices.")
-
-app = FastAPI(title="Claude Voice Bridge (Whisper XPU + Kokoro TTS)")
+BLUETTS_URL = os.environ.get("BLUETTS_URL", "http://127.0.0.1:8885")
+DEFAULT_TTS_SPEED = float(os.environ.get("VOICEMODE_TTS_SPEED", "1.2"))
+app = FastAPI(title="Claude Voice Bridge (Whisper XPU + BlueTTS)")
 
 app.add_middleware(
     CORSMiddleware,
@@ -92,25 +41,27 @@ app.add_middleware(
 )
 
 
+async def _backend_ok(url: str) -> bool:
+    try:
+        async with httpx.AsyncClient(timeout=2.0) as client:
+            return (await client.get(url)).status_code == 200
+    except httpx.HTTPError:
+        return False
+
+
 @app.get("/health")
 @app.get("/v1/health")
 async def health():
     """Health check endpoint expected by VoiceMode."""
-    # Check if whisper backend is responding
-    whisper_ok = False
-    try:
-        async with httpx.AsyncClient(timeout=2.0) as client:
-            resp = await client.get("http://127.0.0.1:8910/")
-            whisper_ok = resp.status_code == 200
-    except Exception:
-        whisper_ok = False
-
+    whisper_ok, bluetts_ok = await asyncio.gather(
+        _backend_ok("http://127.0.0.1:8910/"), _backend_ok(f"{BLUETTS_URL}/health")
+    )
     return {
         "status": "ok",
         "whisper_xpu_available": whisper_ok,
         "whisper_backend_url": WHISPER_URL,
-        "kokoro_voices_count": len(AVAILABLE_VOICES),
-        "default_voice": "af_sky",
+        "bluetts_available": bluetts_ok,
+        "bluetts_backend_url": BLUETTS_URL,
     }
 
 
@@ -121,20 +72,17 @@ async def list_models():
         "object": "list",
         "data": [
             {"id": "whisper-1", "object": "model", "owned_by": "openai"},
-            {"id": "tts-1", "object": "model", "owned_by": "openai"},
-            {"id": "tts-1-hd", "object": "model", "owned_by": "openai"},
-            {"id": "kokoro", "object": "model", "owned_by": "hexgrad"},
+            {"id": "bluev3", "object": "model", "owned_by": "bluetts"},
         ],
     }
 
 
 @app.get("/v1/audio/voices")
 async def list_voices():
-    """List available voices for TTS."""
-    return {
-        "voices": sorted(list(AVAILABLE_VOICES)),
-        "aliases": OPENAI_VOICE_MAP,
-    }
+    """Voices and OpenAI aliases, as reported by BlueTTS."""
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        resp = await client.get(f"{BLUETTS_URL}/v1/audio/voices")
+    return JSONResponse(resp.json(), status_code=resp.status_code)
 
 
 # ---------------------------------------------------------------------------
@@ -196,14 +144,15 @@ async def transcribe(
 
 
 # ---------------------------------------------------------------------------
-# TTS (Text-to-Speech) using Kokoro ONNX
+# TTS (Text-to-Speech) Forwarding to the BlueTTS server on CPU
 # ---------------------------------------------------------------------------
 class SpeechRequest(BaseModel):
-    model: Optional[str] = "tts-1"
+    model: Optional[str] = None
     input: str
-    voice: Optional[str] = "af_sky"
+    voice: Optional[str] = None  # None -> BlueTTS's --default-voice
     response_format: Optional[str] = "pcm"
     speed: Optional[float] = None
+    language: Optional[str] = None
 
 
 @app.post("/v1/audio/speech")
@@ -211,68 +160,52 @@ class SpeechRequest(BaseModel):
 async def speech(req: SpeechRequest):
     """
     OpenAI-compatible TTS endpoint.
-    Synthesizes speech from text using Kokoro ONNX.
-    Supports streaming PCM for VoiceMode, or single-batch WAV/MP3.
+    pcm (24 kHz s16le, what VoiceMode plays) is streamed sentence by sentence so playback
+    starts after the first one. Other formats come back whole, so a wav keeps real sizes in
+    its header for players reading it from a file. BlueTTS errors are passed through as-is.
     """
-    text = req.input.strip()
-    if not text:
-        raise HTTPException(status_code=400, detail="Text cannot be empty.")
-
-    voice = req.voice or "af_sky"
-    # Resolve OpenAI voice aliases if provided
-    if voice in OPENAI_VOICE_MAP:
-        voice = OPENAI_VOICE_MAP[voice]
-    if voice not in AVAILABLE_VOICES:
-        logger.warning(f"Voice '{voice}' not found in Kokoro. Falling back to 'af_sky'.")
-        voice = "af_sky"
-
-    speed = float(req.speed) if req.speed is not None else DEFAULT_TTS_SPEED
-    lang = get_lang_for_voice(voice)
     fmt = (req.response_format or "pcm").lower()
-
-    logger.info(f"TTS requested: voice={voice}, lang={lang}, speed={speed}, fmt={fmt}, text='{text[:60]}...'")
-
+    payload = {
+        "input": req.input,
+        "response_format": fmt,
+        "speed": req.speed if req.speed is not None else DEFAULT_TTS_SPEED,
+    }
+    if req.voice:
+        payload["voice"] = req.voice
+    if req.language:
+        payload["language"] = req.language
     if fmt == "pcm":
-        # Stream raw 16-bit PCM (s16le) mono 24000Hz chunks for VoiceMode
-        async def pcm_streamer() -> AsyncGenerator[bytes, None]:
-            try:
-                async for samples, _ in kokoro.create_stream(text, voice=voice, speed=speed, lang=lang):
-                    # Convert float32 [-1.0, 1.0] to int16 bytes
-                    int16_samples = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
-                    yield int16_samples.tobytes()
-            except Exception as exc:
-                logger.error(f"Error in Kokoro PCM streaming: {exc}")
-                raise
+        payload["stream_format"] = "audio"
 
-        return StreamingResponse(pcm_streamer(), media_type="audio/pcm")
+    logger.info(f"TTS requested: voice={req.voice}, speed={payload['speed']}, fmt={fmt}, text='{req.input[:60]}...'")
 
-    # For non-streaming formats (wav, mp3), generate full audio off the event loop
+    client = httpx.AsyncClient(timeout=httpx.Timeout(60.0, connect=2.0))
     try:
-        samples, sr = await asyncio.to_thread(kokoro.create, text, voice=voice, speed=speed, lang=lang)
-    except Exception as exc:
-        logger.error(f"Error generating speech with Kokoro: {exc}")
-        raise HTTPException(status_code=500, detail=str(exc))
+        upstream = await client.send(client.build_request("POST", f"{BLUETTS_URL}/v1/audio/speech", json=payload), stream=True)
+    except httpx.ConnectError:
+        await client.aclose()
+        raise HTTPException(
+            status_code=503,
+            detail=f"BlueTTS server at {BLUETTS_URL} is offline. Please ensure bluetts.service is running.",
+        )
 
-    if fmt == "wav":
-        buf = io.BytesIO()
-        with wave.open(buf, "wb") as wf:
-            wf.setnchannels(1)
-            wf.setsampwidth(2)
-            wf.setframerate(sr)
-            int16_samples = (np.clip(samples, -1.0, 1.0) * 32767.0).astype(np.int16)
-            wf.writeframes(int16_samples.tobytes())
-        return Response(content=buf.getvalue(), media_type="audio/wav")
+    if upstream.status_code != 200:
+        body = await upstream.aread()
+        await upstream.aclose()
+        await client.aclose()
+        logger.error(f"BlueTTS error ({upstream.status_code}): {body[:300]!r}")
+        return Response(content=body, status_code=upstream.status_code, media_type=upstream.headers.get("content-type"))
 
-    elif fmt == "mp3":
-        buf = io.BytesIO()
-        sf.write(buf, samples, sr, format="MP3")
-        return Response(content=buf.getvalue(), media_type="audio/mpeg")
+    async def relay() -> AsyncGenerator[bytes, None]:
+        try:
+            async for chunk in upstream.aiter_raw():
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
 
-    else:
-        # Default fallback to wav
-        buf = io.BytesIO()
-        sf.write(buf, samples, sr, format="WAV")
-        return Response(content=buf.getvalue(), media_type="audio/wav")
+    headers = {k: v for k, v in upstream.headers.items() if k.lower() == "x-sample-rate"}
+    return StreamingResponse(relay(), media_type=upstream.headers["content-type"], headers=headers)
 
 
 # ---------------------------------------------------------------------------
@@ -284,7 +217,7 @@ async def run_servers():
     server_2022 = uvicorn.Server(config_2022)
     server_8880 = uvicorn.Server(config_8880)
 
-    logger.info("Serving on http://127.0.0.1:2022 (Whisper STT port) and http://127.0.0.1:8880 (Kokoro TTS port)")
+    logger.info("Serving on http://127.0.0.1:2022 (Whisper STT port) and http://127.0.0.1:8880 (TTS port)")
     await asyncio.gather(server_2022.serve(), server_8880.serve())
 
 

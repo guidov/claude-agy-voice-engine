@@ -139,7 +139,7 @@ EVENT="${EVENT:-PreToolUse}"
 
 debug "Processing: event=$EVENT, tool=$TOOL_NAME, subagent=$SUBAGENT_TYPE"
 
-# Handle Stop event: Speak the final summary via Kokoro TTS
+# Handle Stop event: Speak the final summary via BlueTTS
 if [[ "$EVENT" == "Stop" ]]; then
   if [ -f "$HOME/.voicemode/summary-disabled" ] || [ -f "$HOME/.voicemode/engine-disabled" ]; then
     exit 0

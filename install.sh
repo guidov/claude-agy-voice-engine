@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ==============================================================================
 # Claude & Antigravity (AGY) Voice Engine Installer
-# Local STT (Whisper Vulkan/XPU) + TTS (Kokoro ONNX) + Push-to-Talk + Hooks
+# Local STT (Whisper Vulkan/XPU) + TTS (BlueTTS on CPU) + Push-to-Talk + Hooks
 # ==============================================================================
 
 set -euo pipefail
@@ -197,7 +197,7 @@ echo ""
 echo "Running Separately from Native /voice:"
 echo "  In Claude Code:"
 echo "    /voice                 ➔ Native Claude Cloud Voice (unhindered, 0% interference)"
-echo "    /localvoice or /talk   ➔ Local Whisper (Intel Arc GPU) + Kokoro TTS"
+echo "    /localvoice or /talk   ➔ Local Whisper (Intel Arc GPU) + BlueTTS"
 echo "  In Antigravity (AGY):"
 echo "    /talk                  ➔ Local two-way voice conversation"
 echo "    Right-Ctrl (Hold)      ➔ Push-to-talk dictation"

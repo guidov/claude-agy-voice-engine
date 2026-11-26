@@ -4,7 +4,7 @@ voicemode-speak-summary.py
 
 Extracts the final summary from Claude Code or Antigravity (agy) transcripts
 at the end of a turn/task (triggered by the Stop hook), synthesizes it via
-local Kokoro TTS, and plays it with full barge-in / interruption support.
+local BlueTTS, and plays it with full barge-in / interruption support.
 
 Interruption methods:
 1. Push-to-talk button (dictate.py on KEY_RIGHTCTRL)
@@ -25,9 +25,9 @@ import urllib.request
 import urllib.error
 from pathlib import Path
 
-KOKORO_TTS_URL = "http://127.0.0.1:8880/v1/audio/speech"
-TTS_VOICE = os.environ.get("VOICEMODE_VOICE", "af_sky")
-TTS_SPEED = float(os.environ.get("VOICEMODE_TTS_SPEED", os.environ.get("KOKORO_TTS_SPEED", "1.2")))
+TTS_URL = "http://127.0.0.1:8880/v1/audio/speech"
+TTS_VOICE = os.environ.get("VOICEMODE_VOICE", "noa")
+TTS_SPEED = float(os.environ.get("VOICEMODE_TTS_SPEED", "1.2"))
 CONTROL_SOCK_PATH = Path.home() / ".voicemode" / "control.sock"
 PID_FILE_PATH = Path.home() / ".voicemode" / "summary_player.pid"
 SUMMARY_WAV_PATH = Path("/tmp/voicemode_summary.wav")
@@ -166,18 +166,17 @@ def extract_from_transcript(path_str: str) -> str:
             continue
     return ""
 
-def synthesize_kokoro(text: str) -> bool:
-    """Call local Kokoro TTS to generate WAV audio."""
+def synthesize(text: str) -> bool:
+    """Synthesize WAV audio through the bridge (BlueTTS)."""
     payload = json.dumps({
         "input": text,
         "voice": TTS_VOICE,
-        "model": "tts-1",
         "speed": TTS_SPEED,
         "response_format": "wav"
     }).encode("utf-8")
 
     req = urllib.request.Request(
-        KOKORO_TTS_URL,
+        TTS_URL,
         data=payload,
         headers={"Content-Type": "application/json"}
     )
@@ -320,7 +319,7 @@ def main():
 
     log(f"Extracted summary ({len(summary_text)} chars): {summary_text[:100]}...")
 
-    if synthesize_kokoro(summary_text):
+    if synthesize(summary_text):
         play_audio_with_barge_in(SUMMARY_WAV_PATH)
     else:
         # Fallback chime if TTS unavailable
