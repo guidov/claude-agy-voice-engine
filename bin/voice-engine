@@ -382,8 +382,6 @@ d['mcpServers']['voicemode'] = {
     'command': '$USER_BIN/uvx',
     'args': ['--with', 'webrtcvad', '--with', 'setuptools<71', 'voice-mode'],
     'env': {
-        'VOICEMODE_STT_BASE_URLS': 'http://127.0.0.1:2022/v1',
-        'VOICEMODE_TTS_BASE_URLS': 'http://127.0.0.1:8880/v1',
         'VOICEMODE_PREFER_LOCAL': 'true',
         'VOICEMODE_ALWAYS_TRY_LOCAL': 'true',
         'VOICEMODE_CONTROL_CHANNEL_ENABLED': 'true',

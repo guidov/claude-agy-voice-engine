@@ -15,9 +15,7 @@
         "VOICEMODE_MOUTH_BARGE": "partial",
         "VOICEMODE_MOUTH_BARGE_DEVICES": ".*",
         "VOICEMODE_MOUTH_BARGE_WORDS": "2",
-        "VOICEMODE_PREFER_LOCAL": "true",
-        "VOICEMODE_STT_BASE_URLS": "http://127.0.0.1:2022/v1",
-        "VOICEMODE_TTS_BASE_URLS": "http://127.0.0.1:8880/v1"
+        "VOICEMODE_PREFER_LOCAL": "true"
       }
     }
   }
