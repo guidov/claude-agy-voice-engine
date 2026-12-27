@@ -380,7 +380,7 @@ with open(p, 'r') as f:
 d.setdefault('mcpServers', {})
 d['mcpServers']['voicemode'] = {
     'command': '$USER_BIN/uvx',
-    'args': ['--with', 'webrtcvad', '--with', 'setuptools<71', 'voice-mode'],
+    'args': ['--managed-python', '--with', 'webrtcvad', '--with', 'setuptools<71', 'voice-mode'],
     'env': {
         'VOICEMODE_PREFER_LOCAL': 'true',
         'VOICEMODE_ALWAYS_TRY_LOCAL': 'true',
